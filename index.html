@@ -1,4 +1,208 @@
 <!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Application Scenario Survey</title>
+<style>
+  :root { --main:#2f5d8a; --bg:#f6f7f9; --line:#d9dde3; --text:#1f2933; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         line-height:1.7; }
+  .wrap { max-width:640px; margin:0 auto; padding:24px 18px 48px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:24px 20px; }
+  h1 { font-size:1.35rem; margin:0 0 12px; }
+  p { margin:0 0 12px; }
+  .scenario { background:#eef3f8; border-left:4px solid var(--main); padding:14px 16px; border-radius:8px; margin:0 0 14px; }
+  .btn { display:block; width:100%; border:none; border-radius:10px; padding:14px; font-size:1.05rem;
+         background:var(--main); color:#fff; cursor:pointer; margin-top:12px; font-family:inherit; }
+  .btn:disabled { background:#9aa5b1; cursor:not-allowed; }
+  .btn.secondary { background:#fff; color:var(--main); border:1px solid var(--main); }
+  .progress { height:6px; background:var(--line); border-radius:3px; margin-bottom:18px; overflow:hidden; }
+  .progress > div { height:100%; background:var(--main); width:0; transition:width .2s; }
+  .count { font-size:.85rem; color:#616e7c; margin-bottom:6px; }
+  .item { font-size:1.15rem; font-weight:600; margin:0 0 18px; }
+  .scale { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; }
+  .scale button { border:1px solid var(--line); background:#fff; border-radius:10px; padding:14px 0;
+                  font-size:1.1rem; cursor:pointer; font-family:inherit; color:var(--text); }
+  .scale button.chosen { background:var(--main); color:#fff; border-color:var(--main); }
+  .anchors { display:flex; justify-content:space-between; font-size:.85rem; color:#616e7c; margin-top:6px; }
+  .back { background:none; border:none; color:#616e7c; margin-top:18px; cursor:pointer; font-size:.95rem; padding:6px 0; font-family:inherit; }
+  .hidden { display:none; }
+  .muted { color:#616e7c; font-size:.9rem; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="card" id="app"></div></div>
+
+<script>
+// ================= 設定 =================
+// 部署 Google Apps Script 後，把網頁應用程式網址貼在這裡
+const ENDPOINT = "https://script.google.com/macros/s/AKfycbzeNuhdXUOkWhw3YH7dm1aK8_3zZZgSR2GWke8TjBSPll8WDIetk0SAlcM8g74qLfzX/exec";
+const MIN_READ_SECONDS = 25;   // 情境至少閱讀秒數
+
+// ================= 情境 =================
+const INDUSTRY = {
+  HT: "You are interested in pursuing a position at Company A, an esteemed leader in the high-tech industry. This company specializes in delivering cutting-edge, self-assessment-driven, automated, and smart products and solutions to its customers. You believe that your skills, experience, and job expectations align perfectly with this company. The interview process will adhere to online interview guidelines.",
+  PU: "You are interested in pursuing a position at Company A, an esteemed leader in the publishing industry. This company specializes in delivering high-quality books, magazines, and published content to its readers. You believe that your skills, experience, and job expectations align perfectly with this company. The interview process will adhere to online interview guidelines."
+};
+const FORMAT = {
+  TV: "The interview will be a traditional video interview: a human interviewer will talk with you in real time over video. The interviewer has tested the camera and microphone, creating a similar experience to offline interviews.",
+  AI: "The interview will be an AI-enabled interview: the system will display interview questions on the screen one by one, and AI will record and analyze your answers (including content, voice, and facial expressions) to generate an evaluation. No human interviewer is involved."
+};
+
+// ================= 題目（文字不可更動） =================
+const AGREE = ["Strongly disagree", "Strongly agree"];
+const ITEMS = [
+  { id:"MC1", text:"How closely do you perceive the connection between Company A and AI?", anchors:["Not at all connected", "Very closely connected"] },
+  { id:"MC2", text:"To what degree do you believe the interview is influenced by AI?", anchors:["Not at all", "To a very great degree"] },
+  { id:"PJ1", text:"I have been able to express my views and feelings during those procedures." },
+  { id:"PJ2", text:"I have had influence over the outcome arrived at by those procedures." },
+  { id:"PJ3", text:"Those procedures have been applied consistently." },
+  { id:"PJ4", text:"Those procedures have been free of bias." },
+  { id:"PJ5", text:"Those procedures have been based on accurate information." },
+  { id:"PJ6", text:"Those procedures have upheld ethical and moral standards." },
+  { id:"OA1", text:"For me, this company would be a good place to work." },
+  { id:"OA2", text:"I would not be interested in this company except as a last resort." },
+  { id:"OA3", text:"This company is attractive to me as a place for employment." },
+  { id:"OA4", text:"I am interested in learning more about this company." },
+  { id:"OA5", text:"A job at this company is very appealing to me." },
+  { id:"IA1", text:"I would accept a job offer from Company A." },
+  { id:"IA2", text:"I would make Company A one of my first choices as an employer." },
+  { id:"IA3", text:"If Company A invited me for a job interview, I would go." },
+  { id:"IA4", text:"I would exert a great deal of effort to work for Company A." },
+  { id:"IA5", text:"I would recommend Company A to a friend looking for a job." }
+];
+
+// ================= 狀態 =================
+const app = document.getElementById("app");
+const answers = {};
+let current = 0;
+let startTime = null;
+let submitted = false;
+
+// 隨機分派到 4 組之一（每組機率相同）
+const CELLS = [["HT","TV"], ["HT","AI"], ["PU","TV"], ["PU","AI"]];
+const [industry, format] = CELLS[Math.floor(Math.random() * CELLS.length)];
+
+// 匿名編號（不含任何個人資料）
+function makeId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return "id" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+const respondentId = makeId();
+
+function esc(s) {
+  return s.replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+}
+
+// ================= 頁面 =================
+function showConsent() {
+  app.innerHTML = `
+    <h1>Job Application Scenario Survey</h1>
+    <p>Hello! This is a survey for a class research project about how job seekers view different interview formats.</p>
+    <p>You will read a short job application scenario. Please imagine that you are the job seeker in the scenario, then answer 18 questions. It takes about 5 minutes.</p>
+    <p>This survey <strong>does not collect</strong> your name, student ID, email, phone number, or any other information that could identify you. Responses are used only for a class report and are analyzed as a group. You may close this page at any time to stop; unfinished responses are not submitted.</p>
+    <p>If you agree to take part, please tap "I agree, start".</p>
+    <button class="btn" id="agree">I agree, start</button>
+    <button class="btn secondary" id="decline">I do not agree</button>`;
+  document.getElementById("agree").onclick = () => { startTime = Date.now(); showScenario(); };
+  document.getElementById("decline").onclick = () => {
+    app.innerHTML = `<h1>Thank you</h1><p>You chose not to take part. No data has been collected. You may now close this page.</p>`;
+  };
+}
+
+function showScenario() {
+  app.innerHTML = `
+    <h1>Job application scenario</h1>
+    <p class="muted">Please read carefully and imagine that you are this job seeker.</p>
+    <div class="scenario">${esc(INDUSTRY[industry])}</div>
+    <div class="scenario">${esc(FORMAT[format])}</div>
+    <button class="btn" id="next" disabled>Please read (${MIN_READ_SECONDS})</button>`;
+  const btn = document.getElementById("next");
+  let left = MIN_READ_SECONDS;
+  const timer = setInterval(() => {
+    left -= 1;
+    if (left > 0) { btn.textContent = `Please read (${left})`; }
+    else { clearInterval(timer); btn.disabled = false; btn.textContent = "Next"; }
+  }, 1000);
+  btn.onclick = () => { current = 0; showItem(); };
+}
+
+function showItem() {
+  const it = ITEMS[current];
+  const anchors = it.anchors || AGREE;
+  let buttons = "";
+  for (let v = 1; v <= 7; v++) {
+    buttons += `<button data-v="${v}" class="${answers[it.id] === v ? "chosen" : ""}">${v}</button>`;
+  }
+  app.innerHTML = `
+    <div class="progress"><div style="width:${(current / ITEMS.length) * 100}%"></div></div>
+    <div class="count">Question ${current + 1} of ${ITEMS.length}</div>
+    <p class="item">${esc(it.text)}</p>
+    <div class="scale">${buttons}</div>
+    <div class="anchors"><span>1 = ${esc(anchors[0])}</span><span>7 = ${esc(anchors[1])}</span></div>
+    <button class="back" id="back">← Back</button>`;
+  app.querySelectorAll(".scale button").forEach(b => {
+    b.onclick = () => {
+      answers[it.id] = Number(b.dataset.v);
+      if (current < ITEMS.length - 1) { current += 1; showItem(); }
+      else { showSubmit(); }
+    };
+  });
+  document.getElementById("back").onclick = () => {
+    if (current > 0) { current -= 1; showItem(); } else { showScenario(); }
+  };
+}
+
+function showSubmit() {
+  app.innerHTML = `
+    <div class="progress"><div style="width:100%"></div></div>
+    <h1>All questions answered</h1>
+    <p>You have answered all the questions. After you tap "Submit", you cannot change your answers.</p>
+    <button class="btn" id="send">Submit</button>
+    <button class="back" id="back">← Back to last question</button>
+    <p class="muted hidden" id="msg"></p>`;
+  document.getElementById("back").onclick = () => { current = ITEMS.length - 1; showItem(); };
+  document.getElementById("send").onclick = send;
+}
+
+async function send() {
+  if (submitted) return;
+  const btn = document.getElementById("send");
+  const msg = document.getElementById("msg");
+  btn.disabled = true; btn.textContent = "Submitting…";
+
+  const payload = {
+    id: respondentId,
+    durationSec: Math.min(86400, Math.max(0, Math.round((Date.now() - startTime) / 1000))),
+    industry: industry,
+    format: format
+  };
+  ITEMS.forEach(it => { payload[it.id] = answers[it.id]; });
+
+  try {
+    await fetch(ENDPOINT, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload)
+    });
+    submitted = true;
+    app.innerHTML = `<h1>Thank you!</h1><p>Your responses have been submitted. Thank you for taking part. You may now close this page.</p>`;
+  } catch (err) {
+    btn.disabled = false; btn.textContent = "Submit again";
+    msg.classList.remove("hidden");
+    msg.textContent = "Submission failed. Please check your internet connection and tap \"Submit again\".";
+  }
+}
+
+showConsent();
+</script>
+</body>
+</html>
+<!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
 <meta charset="UTF-8">
